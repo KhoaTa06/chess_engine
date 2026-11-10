@@ -10,5 +10,16 @@ target_compile_options(chess_engine_options INTERFACE
     "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Wconversion;-Wshadow>"
 )
 
-# Add the executable and link it to chess_engine_options when the first source
-# file is introduced.
+add_library(chess_core src/chess.cpp)
+target_include_directories(chess_core PUBLIC include)
+target_link_libraries(chess_core PUBLIC chess_engine_options)
+
+add_executable(chess_engine src/main.cpp)
+target_link_libraries(chess_engine PRIVATE chess_core)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(chess_tests tests/chess_tests.cpp)
+    target_link_libraries(chess_tests PRIVATE chess_core)
+    add_test(NAME chess_tests COMMAND chess_tests)
+endif()

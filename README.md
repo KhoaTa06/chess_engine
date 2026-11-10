@@ -1,6 +1,6 @@
 # Chess Engine
 
-A plan for a standard chess engine that lets a person play against the computer. This repository is currently at the planning and project-setup stage; engine code has not been implemented.
+A standard chess engine that lets a person play against the computer. The project has a playable terminal baseline and a dependency-free C++ test suite.
 
 ## Project plan
 
@@ -11,7 +11,7 @@ A plan for a standard chess engine that lets a person play against the computer.
 - **Rules:** Standard chess only.
 - **First way to play:** A terminal interface. A player can choose a side, enter moves in coordinate notation (for example, `e2e4`), and receive the engine's reply.
 - **Later interoperability:** Add the Universal Chess Interface (UCI) so the engine can be used with existing chess GUI applications.
-- **Board representation:** 64-bit bitboards, with explicit state for side to move, castling rights, en-passant target, and move counters. Keep move making and undoing self-contained so search can explore positions safely.
+- **Board representation:** A 64-square array for the first correct, understandable implementation, with explicit state for side to move, castling rights, and en-passant target. Keep move application copy-based initially; optimize representation only if profiling calls for it.
 
 ### Implementation phases
 
@@ -31,6 +31,25 @@ The first serious search will use **negamax with alpha-beta pruning**. Iterative
 
 The priorities are legal chess, a complete human-versus-engine game, and a search that can be improved in measurable steps. Chess variants, networking, opening books, and neural-network evaluation are outside the initial scope.
 
+## Current implementation
+
+- Legal move generation covers standard moves, castling, en passant, and all four promotions. The engine recognizes checkmate and stalemate.
+- The terminal game lets a human play White against the engine as Black. Enter coordinate moves such as `e2e4` or promotion moves such as `e7e8q`; type `quit` to leave.
+- The engine uses material evaluation and a small alpha-beta search. This is a functional baseline; iterative deepening, quiescence search, move ordering, and a transposition table remain planned improvements.
+- The game detects the fifty-move condition and threefold repetitions.
+
+## Build and test
+
+With CMake 3.20+ and a C++20 compiler available:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Run `build/chess_engine` (or `build/chess_engine.exe` on Windows) to play. Tests cover starting-position perft through depth 4, Kiwipete perft through depth 2, another special-move perft position, castling, en passant, promotion, checkmate, stalemate, FEN round-tripping, counters, and the engine's legal move output.
+
 ## Setup files
 
-`.gitignore` excludes common CMake, compiler, IDE, and operating-system artifacts. `.editorconfig` sets shared text-file conventions. `CMakeLists.txt` establishes the C++20 project settings and compiler warnings; the executable target and source tree will be added in the project-foundation phase when the first source is introduced.
+`.gitignore` excludes common CMake, compiler, IDE, and operating-system artifacts. `.editorconfig` sets shared text-file conventions. `CMakeLists.txt` establishes the C++20 project settings, compiler warnings, executable, library, and test target. Rule coverage and search strength will grow in the phases above.
