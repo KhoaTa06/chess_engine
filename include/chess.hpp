@@ -10,7 +10,6 @@ struct Move {
     int from = 0;
     int to = 0;
     char promotion = 0;
-    friend bool operator==(const Move&, const Move&) = default;
 };
 
 struct Position {
