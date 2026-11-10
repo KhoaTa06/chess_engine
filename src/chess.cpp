@@ -1,9 +1,12 @@
 #include "chess.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <random>
 #include <sstream>
 
 namespace chess {
@@ -29,19 +32,244 @@ void addIfNotKingCapture(const Position& p, std::vector<Move>& moves, int from, 
     if (target && std::tolower(static_cast<unsigned char>(target)) == 'k') return;
     moves.push_back({from, to, promotion});
 }
-int search(const Position& p, int depth, int alpha, int beta) {
-    auto moves = legalMoves(p);
-    if (moves.empty()) return inCheck(p, p.whiteToMove) ? -100000 - depth : 0;
-    if (depth == 0) return evaluate(p);
-    int best = std::numeric_limits<int>::min();
-    for (Move move : moves) {
-        int score = -search(makeMove(p, move), depth - 1, -beta, -alpha);
-        best = std::max(best, score);
-        alpha = std::max(alpha, score);
-        if (alpha >= beta) break;
-    }
-    return best;
+constexpr int kMateScore = 30000;
+constexpr int kMateThreshold = 29000;
+constexpr int kInfinity = 32000;
+constexpr int kMaxPly = 128;
+constexpr std::size_t kTranspositionSize = 1U << 18;
+
+std::uint64_t nextRandom(std::uint64_t& state) {
+    state += 0x9e3779b97f4a7c15ULL;
+    std::uint64_t value = state;
+    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+    return value ^ (value >> 31);
 }
+
+struct ZobristKeys {
+    std::array<std::array<std::uint64_t, 12>, 64> pieces{};
+    std::array<std::uint64_t, 16> castling{};
+    std::array<std::uint64_t, 65> enPassant{};
+    std::array<std::uint64_t, 101> halfmove{};
+    std::uint64_t blackToMove = 0;
+
+    ZobristKeys() {
+        std::uint64_t state = 0x6a09e667f3bcc909ULL;
+        for (auto& squareKeys : pieces) for (auto& key : squareKeys) key = nextRandom(state);
+        for (auto& key : castling) key = nextRandom(state);
+        for (auto& key : enPassant) key = nextRandom(state);
+        for (auto& key : halfmove) key = nextRandom(state);
+        blackToMove = nextRandom(state);
+    }
+};
+
+std::uint64_t positionHash(const Position& p) {
+    static const ZobristKeys keys;
+    std::uint64_t hash = 0;
+    for (int sq = 0; sq < 64; ++sq) {
+        char piece = p.board[static_cast<std::size_t>(sq)];
+        if (!piece) continue;
+        int type = 0;
+        switch (std::tolower(static_cast<unsigned char>(piece))) {
+        case 'p': type = 0; break; case 'n': type = 1; break; case 'b': type = 2; break;
+        case 'r': type = 3; break; case 'q': type = 4; break; case 'k': type = 5; break;
+        default: continue;
+        }
+        if (isWhite(piece)) type += 6;
+        hash ^= keys.pieces[static_cast<std::size_t>(sq)][static_cast<std::size_t>(type)];
+    }
+    hash ^= keys.castling[static_cast<std::size_t>(p.castling & 15)];
+    hash ^= keys.enPassant[static_cast<std::size_t>(p.enPassant < 0 ? 64 : p.enPassant)];
+    hash ^= keys.halfmove[static_cast<std::size_t>(std::clamp(p.halfmoveClock, 0, 100))];
+    if (!p.whiteToMove) hash ^= keys.blackToMove;
+    return hash;
+}
+
+bool sameMove(Move a, Move b) { return a.from == b.from && a.to == b.to && a.promotion == b.promotion; }
+
+bool isCapture(const Position& p, Move move) {
+    return p.board[static_cast<std::size_t>(move.to)] != 0 ||
+        (std::tolower(static_cast<unsigned char>(p.board[static_cast<std::size_t>(move.from)])) == 'p' && move.to == p.enPassant);
+}
+
+char capturedPiece(const Position& p, Move move) {
+    if (p.board[static_cast<std::size_t>(move.to)]) return p.board[static_cast<std::size_t>(move.to)];
+    if (move.to == p.enPassant && std::tolower(static_cast<unsigned char>(p.board[static_cast<std::size_t>(move.from)])) == 'p')
+        return p.whiteToMove ? 'p' : 'P';
+    return 0;
+}
+
+enum class Bound : std::uint8_t { Exact, Lower, Upper };
+struct TableEntry {
+    std::uint64_t key = 0;
+    Move bestMove{};
+    int score = 0;
+    int depth = -1;
+    Bound bound = Bound::Exact;
+    bool valid = false;
+};
+
+int scoreToTable(int score, int ply) {
+    if (score > kMateThreshold) return score + ply;
+    if (score < -kMateThreshold) return score - ply;
+    return score;
+}
+int scoreFromTable(int score, int ply) {
+    if (score > kMateThreshold) return score - ply;
+    if (score < -kMateThreshold) return score + ply;
+    return score;
+}
+
+struct SearchContext {
+    explicit SearchContext(SearchLimits requested)
+        : limits(requested), table(kTranspositionSize),
+          deadline(std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, requested.moveTimeMs))) {}
+
+    SearchLimits limits;
+    std::vector<TableEntry> table;
+    std::chrono::steady_clock::time_point deadline;
+    std::uint64_t nodes = 0;
+    bool stopped = false;
+    int history[2][64][64]{};
+    Move killers[kMaxPly][2]{};
+
+    bool visitNode() {
+        ++nodes;
+        if ((nodes & 255U) == 0U && std::chrono::steady_clock::now() >= deadline) stopped = true;
+        return stopped;
+    }
+
+    int moveOrder(const Position& p, Move move, Move ttMove, bool hasTtMove, int ply) const {
+        if (hasTtMove && sameMove(move, ttMove)) return 2'000'000;
+        char victim = capturedPiece(p, move);
+        if (victim) return 1'000'000 + pieceValue(victim) * 16 - pieceValue(p.board[static_cast<std::size_t>(move.from)]);
+        if (move.promotion) return 900'000 + pieceValue(move.promotion);
+        if (ply < kMaxPly && sameMove(move, killers[ply][0])) return 800'000;
+        if (ply < kMaxPly && sameMove(move, killers[ply][1])) return 700'000;
+        return history[p.whiteToMove ? 1 : 0][move.from][move.to];
+    }
+
+    void orderMoves(const Position& p, std::vector<Move>& moves, Move ttMove, bool hasTtMove, int ply) const {
+        std::stable_sort(moves.begin(), moves.end(), [&](Move a, Move b) {
+            return moveOrder(p, a, ttMove, hasTtMove, ply) > moveOrder(p, b, ttMove, hasTtMove, ply);
+        });
+    }
+
+    void recordQuietCutoff(const Position& p, Move move, int depth, int ply) {
+        if (ply < kMaxPly) {
+            if (!sameMove(move, killers[ply][0])) { killers[ply][1] = killers[ply][0]; killers[ply][0] = move; }
+        }
+        int& score = history[p.whiteToMove ? 1 : 0][move.from][move.to];
+        score = std::min(1000000, score + depth * depth);
+    }
+
+    int quiescence(const Position& p, int alpha, int beta, int ply, int qply) {
+        if (visitNode()) return 0;
+        const bool checked = inCheck(p, p.whiteToMove);
+        auto moves = legalMoves(p);
+        if (moves.empty()) return checked ? -kMateScore + ply : 0;
+        if (p.halfmoveClock >= 100) return 0;
+        int standPat = evaluate(p);
+        if (!checked) {
+            if (standPat >= beta) return standPat;
+            alpha = std::max(alpha, standPat);
+        }
+        if (qply >= 16) {
+            if (!checked) return standPat;
+            int best = -kInfinity;
+            for (Move move : moves) best = std::max(best, -evaluate(makeMove(p, move)));
+            return best;
+        }
+        if (!checked) {
+            moves.erase(std::remove_if(moves.begin(), moves.end(), [&](Move move) {
+                return !isCapture(p, move) && !move.promotion;
+            }), moves.end());
+        }
+        orderMoves(p, moves, {}, false, ply);
+        for (Move move : moves) {
+            int score = -quiescence(makeMove(p, move), -beta, -alpha, ply + 1, qply + 1);
+            if (stopped) return 0;
+            if (score >= beta) return score;
+            alpha = std::max(alpha, score);
+        }
+        return alpha;
+    }
+
+    int negamax(const Position& p, int depth, int alpha, int beta, int ply) {
+        if (visitNode()) return 0;
+        if (depth <= 0) return quiescence(p, alpha, beta, ply, 0);
+
+        auto moves = legalMoves(p);
+        if (moves.empty()) return inCheck(p, p.whiteToMove) ? -kMateScore + ply : 0;
+        if (p.halfmoveClock >= 100) return 0;
+
+        const int originalAlpha = alpha;
+        const int originalBeta = beta;
+        const std::uint64_t key = positionHash(p);
+        TableEntry& entry = table[static_cast<std::size_t>(key & (table.size() - 1U))];
+        Move ttMove{};
+        bool hasTtMove = false;
+        if (entry.valid && entry.key == key) {
+            ttMove = entry.bestMove;
+            hasTtMove = true;
+            if (entry.depth >= depth) {
+                const int ttScore = scoreFromTable(entry.score, ply);
+                if (entry.bound == Bound::Exact) return ttScore;
+                if (entry.bound == Bound::Lower) alpha = std::max(alpha, ttScore);
+                else beta = std::min(beta, ttScore);
+                if (alpha >= beta) return ttScore;
+            }
+        }
+
+        orderMoves(p, moves, ttMove, hasTtMove, ply);
+        int bestScore = -kInfinity;
+        Move bestMove = moves.front();
+        for (Move move : moves) {
+            int score = -negamax(makeMove(p, move), depth - 1, -beta, -alpha, ply + 1);
+            if (stopped) return 0;
+            if (score > bestScore) { bestScore = score; bestMove = move; }
+            alpha = std::max(alpha, score);
+            if (alpha >= beta) {
+                if (!isCapture(p, move) && !move.promotion) recordQuietCutoff(p, move, depth, ply);
+                break;
+            }
+        }
+
+        if (!entry.valid || entry.key != key || depth >= entry.depth) {
+            entry.key = key;
+            entry.bestMove = bestMove;
+            entry.score = scoreToTable(bestScore, ply);
+            entry.depth = depth;
+            entry.bound = bestScore <= originalAlpha ? Bound::Upper : bestScore >= originalBeta ? Bound::Lower : Bound::Exact;
+            entry.valid = true;
+        }
+        return bestScore;
+    }
+
+    int rootSearch(const Position& p, std::vector<Move>& moves, int depth, Move& bestMove) {
+        const std::uint64_t key = positionHash(p);
+        TableEntry& entry = table[static_cast<std::size_t>(key & (table.size() - 1U))];
+        Move ttMove = entry.valid && entry.key == key ? entry.bestMove : Move{};
+        bool hasTtMove = entry.valid && entry.key == key;
+        orderMoves(p, moves, ttMove, hasTtMove, 0);
+        int alpha = -kInfinity;
+        constexpr int beta = kInfinity;
+        int bestScore = -kInfinity;
+        bestMove = moves.front();
+        for (Move move : moves) {
+            if (std::chrono::steady_clock::now() >= deadline) { stopped = true; break; }
+            int score = -negamax(makeMove(p, move), depth - 1, -beta, -alpha, 1);
+            if (stopped) break;
+            if (score > bestScore) { bestScore = score; bestMove = move; }
+            alpha = std::max(alpha, score);
+        }
+        if (!stopped) {
+            entry.key = key; entry.bestMove = bestMove; entry.score = scoreToTable(bestScore, 0);
+            entry.depth = depth; entry.bound = Bound::Exact; entry.valid = true;
+        }
+        return bestScore;
+    }
+};
 } // namespace
 
 Position initialPosition() {
@@ -206,5 +434,31 @@ std::optional<Move> parseMove(const std::string& text,const std::vector<Move>& m
 std::string moveToString(Move m){std::string s; s+=static_cast<char>('a'+fileOf(m.from));s+=static_cast<char>('1'+rankOf(m.from));s+=static_cast<char>('a'+fileOf(m.to));s+=static_cast<char>('1'+rankOf(m.to));if(m.promotion)s+=static_cast<char>(std::tolower(static_cast<unsigned char>(m.promotion)));return s;}
 unsigned long long perft(const Position& p,int depth){if(depth==0)return 1;unsigned long long nodes=0;for(Move m:legalMoves(p))nodes+=perft(makeMove(p,m),depth-1);return nodes;}
 int evaluate(const Position& p){int score=0;for(char c:p.board)if(c)score+=(isWhite(c)?1:-1)*pieceValue(c);return p.whiteToMove?score:-score;}
-Move chooseMove(const Position& p,int depth){auto moves=legalMoves(p);if(moves.empty())return {};Move best=moves.front();int bestScore=std::numeric_limits<int>::min();for(Move m:moves){int score=-search(makeMove(p,m),std::max(0,depth-1),-100001,100001);if(score>bestScore){bestScore=score;best=m;}}return best;}
+
+SearchResult searchBestMove(const Position& p, SearchLimits limits) {
+    const auto started = std::chrono::steady_clock::now();
+    limits.maxDepth = std::clamp(limits.maxDepth, 1, 64);
+    limits.moveTimeMs = std::max(1, limits.moveTimeMs);
+    SearchContext context(limits);
+    SearchResult result;
+    auto moves = legalMoves(p);
+    if (moves.empty()) return result;
+
+    result.bestMove = moves.front();
+    result.hasMove = true;
+    result.score = evaluate(p);
+    for (int depth = 1; depth <= limits.maxDepth; ++depth) {
+        Move iterationBest = result.bestMove;
+        int score = context.rootSearch(p, moves, depth, iterationBest);
+        if (context.stopped) break;
+        result.bestMove = iterationBest;
+        result.score = score;
+        result.completedDepth = depth;
+        if (std::abs(score) >= kMateThreshold) break;
+    }
+    result.nodes = context.nodes;
+    result.elapsedMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started).count());
+    return result;
+}
 } // namespace chess

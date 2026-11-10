@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -32,5 +33,20 @@ std::optional<Move> parseMove(const std::string& text, const std::vector<Move>& 
 std::string moveToString(Move move);
 unsigned long long perft(const Position& position, int depth);
 int evaluate(const Position& position);
-Move chooseMove(const Position& position, int depth = 2);
+
+struct SearchLimits {
+    int maxDepth = 8;
+    int moveTimeMs = 1000;
+};
+
+struct SearchResult {
+    Move bestMove{};
+    int score = 0; // Centipawns, from the side-to-move perspective at the root.
+    int completedDepth = 0;
+    std::uint64_t nodes = 0;
+    int elapsedMs = 0;
+    bool hasMove = false;
+};
+
+SearchResult searchBestMove(const Position& position, SearchLimits limits = {});
 } // namespace chess
