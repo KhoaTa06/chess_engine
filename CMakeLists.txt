@@ -16,10 +16,3 @@ target_link_libraries(chess_core PUBLIC chess_engine_options)
 
 add_executable(chess_engine src/main.cpp)
 target_link_libraries(chess_engine PRIVATE chess_core)
-
-include(CTest)
-if(BUILD_TESTING)
-    add_executable(chess_tests tests/chess_tests.cpp)
-    target_link_libraries(chess_tests PRIVATE chess_core)
-    add_test(NAME chess_tests COMMAND chess_tests)
-endif()

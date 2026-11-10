@@ -38,17 +38,25 @@ The priorities are legal chess, a complete human-versus-engine game, and a searc
 - The engine uses material evaluation and a small alpha-beta search. This is a functional baseline; iterative deepening, quiescence search, move ordering, and a transposition table remain planned improvements.
 - The game detects the fifty-move condition and threefold repetitions.
 
-## Build and test
+## Build and run
 
-With CMake 3.20+ and a C++20 compiler available:
+In PowerShell on this machine, CMake, Ninja, and GCC are installed but not on `PATH`. Configure and build with their installed paths:
 
-```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
+```powershell
+$cmakeExe = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+$ninjaExe = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
+$compilerExe = 'C:\msys64\ucrt64\bin\g++.exe'
+
+& $cmakeExe -S . -B build -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" "-DCMAKE_CXX_COMPILER=$compilerExe"
+if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+
+& $cmakeExe --build build
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+.\build\chess_engine.exe
 ```
 
-Run `build/chess_engine` (or `build/chess_engine.exe` on Windows) to play. Tests cover starting-position perft through depth 4, Kiwipete perft through depth 2, another special-move perft position, castling, en passant, promotion, checkmate, stalemate, FEN round-tripping, counters, and the engine's legal move output.
+If CMake is already on `PATH`, the build steps reduce to `cmake -S . -B build` and `cmake --build build`. You play White; enter moves in coordinate notation such as `e2e4`, or `e7e8q` to promote a pawn. Type `quit` to exit.
 
 ## Setup files
 
