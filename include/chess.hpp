@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <stop_token>
 #include <vector>
 
 namespace chess {
@@ -37,6 +38,8 @@ int evaluate(const Position& position);
 struct SearchLimits {
     int maxDepth = 8;
     int moveTimeMs = 1000;
+    std::uint64_t maxNodes = 0; // Zero leaves the search uncapped.
+    std::stop_token stop{};
 };
 
 struct SearchResult {

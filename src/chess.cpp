@@ -135,7 +135,8 @@ struct SearchContext {
 
     bool visitNode() {
         ++nodes;
-        if ((nodes & 255U) == 0U && std::chrono::steady_clock::now() >= deadline) stopped = true;
+        if ((limits.maxNodes && nodes >= limits.maxNodes) || limits.stop.stop_requested() ||
+            ((nodes & 255U) == 0U && std::chrono::steady_clock::now() >= deadline)) stopped = true;
         return stopped;
     }
 

@@ -39,3 +39,8 @@ Desktop.ini
 *.log
 *.prof
 *.profraw
+
+# Local Python environment and experiment outputs
+.venv/
+__pycache__/
+/results/

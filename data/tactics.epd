@@ -1,0 +1,10 @@
+# Original hand-checkable smoke suite, not the Bratko-Kopec benchmark.
+7k/8/5KQ1/8/8/8/8/8 w - - bm Qg7#; id "queen-mate-white";
+8/8/8/8/8/5kq1/8/7K b - - bm Qg2#; id "queen-mate-black";
+7k/5K2/8/8/8/8/8/R7 w - - bm Rh1#; id "rook-mate-white";
+r7/8/8/8/8/8/5k2/7K b - - bm Rh8#; id "rook-mate-black";
+7k/8/8/3q4/2P5/8/8/K7 w - - bm cxd5; id "pawn-captures-queen-white";
+k7/8/8/2p5/3Q4/8/8/7K b - - bm cxd4; id "pawn-captures-queen-black";
+7k/8/8/3q4/8/2N5/8/K7 w - - bm Nxd5; id "knight-captures-queen-white";
+k7/8/2n5/8/3Q4/8/8/7K b - - bm Nxd4; id "knight-captures-queen-black";
+7k/P7/8/8/8/8/8/K7 w - - bm a8=Q+; id "promotion";

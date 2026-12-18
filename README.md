@@ -2,7 +2,9 @@
 
 A standard chess engine that lets a person play against the computer.
 
-## Project plan
+## Original project plan
+
+The plan below records the original milestones. The current build also includes the UCI interface and test suite described below.
 
 ### Initial decisions
 
@@ -64,6 +66,51 @@ Choose limits at launch, for example:
 ```
 
 If CMake is already on `PATH`, the build steps reduce to `cmake -S . -B build` and `cmake --build build`. You play White; enter moves in coordinate notation such as `e2e4`, or `e7e8q` to promote a pawn. Type `quit` to exit.
+
+## Graphical board and UCI
+
+The build produces two programs. `chess_engine` runs the terminal game. `chess_engine_uci` runs the same Ghoul search through the Universal Chess Interface. Both use Ghoul’s material evaluation, move generation, move ordering, and transposition table.
+
+Install the optional Python packages to use the Pygame board or run matches. From this folder in PowerShell:
+
+```powershell
+python -m pip install -r requirements.txt
+python chess_gui.py --engine .\build\chess_engine_uci.exe
+```
+
+Click a piece and its destination to move. **Analyze** shows Ghoul’s suggested move and its score from White’s perspective. **Engine move** plays the suggestion. The board also supports undo, reset, move history, and flipping. Use `--depth` and `--time-ms` to adjust the analysis limits. Other UCI-compatible chess applications can launch the same executable directly.
+
+## Position inspection and testing
+
+```powershell
+.\build\chess_engine_uci.exe status --moves e2e4 e7e5
+.\build\chess_engine_uci.exe perft 3 --divide
+ctest --test-dir build --output-on-failure
+```
+
+`status` prints the resulting FEN, game result, check status, legal moves, and algebraic notation. `perft` counts all legal continuations to a depth. At depth 3 the initial position has 8,902 continuations. Both commands accept `--fen "..."` and a sequence of coordinate moves. Configure CMake with a Python 3 interpreter available to register the automated tests. They use the Python standard library.
+
+## Tactics, benchmarks, and matches
+
+```powershell
+python tools/experiments.py tactics --engine build/chess_engine_uci.exe --depth 3 --output results/tactics
+python tools/experiments.py bench --engine build/chess_engine_uci.exe --nodes 10000 --output results/bench
+python tools/experiments.py matches --engine build/chess_engine_uci.exe --rounds 1 --nodes 1000 --output results/selfplay
+```
+
+Each run writes CSV results and a manifest with the settings and file hashes. The tactics suite has nine positions and accepts expected moves in algebraic or coordinate notation. The benchmark uses eight opening positions. For matches, each opening is played with colors reversed. The runner defaults to self-play and accepts `--opponent PATH` for another UCI engine. It saves both games to PGN and records the reason each game ended. Use a fresh output directory for each match.
+
+On Linux or macOS, omit the `.exe` extension. When sharing the folder with Windows, keep a separate build directory for each platform. For example, on Linux:
+
+```sh
+cmake -S . -B out/linux -DCMAKE_BUILD_TYPE=Release
+cmake --build out/linux
+ctest --test-dir out/linux --output-on-failure
+python3 chess_gui.py --engine ./out/linux/chess_engine_uci
+```
+With a multi-configuration CMake generator, use the executable in the selected configuration directory and pass the corresponding configuration to CTest, for example `ctest --test-dir build -C Release`.
+
+The board, experiment tooling, and testing positions were adapted from GraphChess. Its MIT license is included in [licenses/GraphChess-LICENSE](licenses/GraphChess-LICENSE).
 
 ## Setup files
 
