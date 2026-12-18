@@ -1,0 +1,10 @@
+[Event "Chess Engine Game 1"]
+[Site "Local"]
+[Date "2026-11-28"]
+[Round "1"]
+[White "Human"]
+[Black "Chess Engine"]
+[Result "0-1"]
+[Termination "game interrupted; engine awarded the win"]
+
+0-1

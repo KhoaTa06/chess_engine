@@ -23,6 +23,24 @@ int pieceValue(char p) {
     default: return 0;
     }
 }
+int centerDistance(int file, int rank) {
+    return std::abs(2 * file - 7) + std::abs(2 * rank - 7);
+}
+int positionalValue(char piece, int sq, int nonPawnMaterial) {
+    const bool white = isWhite(piece);
+    const int file = fileOf(sq);
+    const int rank = white ? rankOf(sq) : 7 - rankOf(sq);
+    const int center = 14 - centerDistance(file, rank);
+    switch (std::tolower(static_cast<unsigned char>(piece))) {
+    case 'p': return rank * 8 + center * 3;
+    case 'n': return center * 18;
+    case 'b': return center * 9;
+    case 'r': return (rank == 6 ? 18 : 0) + center * 2;
+    case 'q': return center * 4;
+    case 'k': return nonPawnMaterial > 2600 ? -center * 10 : center * 14;
+    default: return 0;
+    }
+}
 int square(const std::string& text) {
     if (text.size() != 2 || text[0] < 'a' || text[0] > 'h' || text[1] < '1' || text[1] > '8') return -1;
     return (text[1] - '1') * 8 + text[0] - 'a';
@@ -270,6 +288,24 @@ struct SearchContext {
         }
         return bestScore;
     }
+
+    std::vector<Move> principalVariation(const Position& root, int depth) const {
+        std::vector<Move> line;
+        Position position = root;
+        for (int ply = 0; ply < depth; ++ply) {
+            const std::uint64_t key = positionHash(position);
+            const TableEntry& entry = table[static_cast<std::size_t>(key & (table.size() - 1U))];
+            if (!entry.valid || entry.key != key) break;
+            const auto moves = legalMoves(position);
+            const auto found = std::find_if(moves.begin(), moves.end(), [&](Move move) {
+                return sameMove(move, entry.bestMove);
+            });
+            if (found == moves.end()) break;
+            line.push_back(*found);
+            position = makeMove(position, *found);
+        }
+        return line;
+    }
 };
 } // namespace
 
@@ -434,7 +470,46 @@ std::optional<Move> parseMove(const std::string& text,const std::vector<Move>& m
 }
 std::string moveToString(Move m){std::string s; s+=static_cast<char>('a'+fileOf(m.from));s+=static_cast<char>('1'+rankOf(m.from));s+=static_cast<char>('a'+fileOf(m.to));s+=static_cast<char>('1'+rankOf(m.to));if(m.promotion)s+=static_cast<char>(std::tolower(static_cast<unsigned char>(m.promotion)));return s;}
 unsigned long long perft(const Position& p,int depth){if(depth==0)return 1;unsigned long long nodes=0;for(Move m:legalMoves(p))nodes+=perft(makeMove(p,m),depth-1);return nodes;}
-int evaluate(const Position& p){int score=0;for(char c:p.board)if(c)score+=(isWhite(c)?1:-1)*pieceValue(c);return p.whiteToMove?score:-score;}
+int evaluate(const Position& p) {
+    int score = 0;
+    int nonPawnMaterial = 0;
+    for (char piece : p.board) {
+        if (!piece) continue;
+        const char type = static_cast<char>(std::tolower(static_cast<unsigned char>(piece)));
+        if (type != 'p' && type != 'k') nonPawnMaterial += pieceValue(piece);
+    }
+    for (int sq = 0; sq < 64; ++sq) {
+        const char piece = p.board[static_cast<std::size_t>(sq)];
+        if (!piece) continue;
+        const int sign = isWhite(piece) ? 1 : -1;
+        score += sign * (pieceValue(piece) + positionalValue(piece, sq, nonPawnMaterial));
+    }
+
+    // Reward a small pawn shield and discourage a king whose nearby escape squares are attacked.
+    for (bool white : {true, false}) {
+        const auto king = std::find(p.board.begin(), p.board.end(), white ? 'K' : 'k');
+        if (king == p.board.end()) continue;
+        const int kingSquare = static_cast<int>(king - p.board.begin());
+        const int file = fileOf(kingSquare);
+        const int rank = rankOf(kingSquare);
+        const int forward = white ? 1 : -1;
+        int safety = 0;
+        for (int df = -1; df <= 1; ++df) {
+            const int shieldFile = file + df;
+            const int shieldRank = rank + forward;
+            if (inside(shieldFile, shieldRank) &&
+                p.board[static_cast<std::size_t>(shieldRank * 8 + shieldFile)] == (white ? 'P' : 'p')) {
+                safety += 14;
+            }
+        }
+        for (int df = -1; df <= 1; ++df) for (int dr = -1; dr <= 1; ++dr) {
+            if ((!df && !dr) || !inside(file + df, rank + dr)) continue;
+            if (isSquareAttacked(p, (rank + dr) * 8 + file + df, !white)) safety -= 8;
+        }
+        score += (white ? 1 : -1) * safety;
+    }
+    return p.whiteToMove ? score : -score;
+}
 
 SearchResult searchBestMove(const Position& p, SearchLimits limits) {
     const auto started = std::chrono::steady_clock::now();
@@ -455,6 +530,15 @@ SearchResult searchBestMove(const Position& p, SearchLimits limits) {
         result.bestMove = iterationBest;
         result.score = score;
         result.completedDepth = depth;
+        SearchResult::Iteration iteration;
+        iteration.depth = depth;
+        iteration.nodes = context.nodes;
+        iteration.elapsedMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count());
+        iteration.score = score;
+        iteration.principalVariation = context.principalVariation(p, depth);
+        result.iterations.push_back(iteration);
+        result.principalVariation = iteration.principalVariation;
         if (std::abs(score) >= kMateThreshold) break;
     }
     result.nodes = context.nodes;

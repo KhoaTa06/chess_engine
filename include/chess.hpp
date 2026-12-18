@@ -49,6 +49,15 @@ struct SearchResult {
     std::uint64_t nodes = 0;
     int elapsedMs = 0;
     bool hasMove = false;
+    struct Iteration {
+        int depth = 0;
+        std::uint64_t nodes = 0;
+        int elapsedMs = 0;
+        int score = 0;
+        std::vector<Move> principalVariation;
+    };
+    std::vector<Iteration> iterations;
+    std::vector<Move> principalVariation;
 };
 
 SearchResult searchBestMove(const Position& position, SearchLimits limits = {});

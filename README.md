@@ -21,13 +21,13 @@ The plan below records the original milestones. The current build also includes 
 2. **Implemented baseline** — Legal standard moves, special moves, checkmate/stalemate, repetition, and fifty-move draw handling. Rule validation is currently deferred.
 3. **Deferred** — Tests and perft checks were removed at the user's request. Add them again only if desired.
 4. **Playable baseline** — Human-versus-engine terminal game works. Side selection and a few usability improvements remain.
-5. **Search baseline complete** — Iterative deepening, quiescence search, move ordering with killer/history heuristics, a Zobrist-hash transposition table, and per-move depth/time limits are implemented. Material is still the only evaluation feature.
-6. **Next: improve evaluation and tune strength** — Add piece-square tables, then measure and tune evaluation and time management; consider aspiration windows.
+5. **Search baseline complete** — Iterative deepening, quiescence search, move ordering with killer/history heuristics, a Zobrist-hash transposition table, and per-move depth/time limits are implemented.
+6. **Evaluation improved; tuning remains** — Handcrafted piece-square bonuses and basic king-safety terms supplement material. Their weights are preliminary and should be tuned against positions and games.
 7. **Later: UCI** — Add the Universal Chess Interface so chess GUI applications can use the engine.
 
 ### Search approach
 
-The first serious search will use **negamax with alpha-beta pruning**. Iterative deepening supplies a usable best move while time remains. Quiescence search extends unstable capture sequences, move ordering helps alpha-beta cut off earlier, and a transposition table avoids re-searching repeated positions. The initial evaluator will be handcrafted (material plus piece-square tables); more advanced evaluation can wait until the move generator and baseline search are dependable.
+The search uses **negamax with alpha-beta pruning**. Iterative deepening supplies a usable best move while time remains. Quiescence search extends unstable capture sequences, move ordering helps alpha-beta cut off earlier, and a transposition table avoids re-searching repeated positions. The evaluator combines material, piece-square bonuses, and basic king safety. See [strategies.md](strategies.md) for explanations and benefits of each core method.
 
 ### Scope and priorities
 
@@ -37,9 +37,12 @@ The priorities are legal chess, a complete human-versus-engine game, and a searc
 
 - Legal move generation covers standard moves, castling, en passant, and all four promotions. The engine recognizes checkmate and stalemate.
 - The terminal game lets a human play White against the engine as Black. Enter coordinate moves such as `e2e4` or promotion moves such as `e7e8q`; type `quit` to leave.
-- The engine uses iterative-deepening negamax with alpha-beta pruning, quiescence search, TT/capture/promotion/killer/history move ordering, and a Zobrist-keyed transposition table. Material is currently the only evaluation term.
-- Search limits are set at launch with `--depth N` (default 8) and `--time-ms N` (default 1000 per engine move). Completed depth, node count, elapsed time, and score are printed before the engine move.
+- The engine uses iterative-deepening negamax with alpha-beta pruning, quiescence search, TT/capture/promotion/killer/history move ordering, and a Zobrist-keyed transposition table. Evaluation includes material, piece-square bonuses, and simple king-safety terms.
+- Search limits are set at launch with `--depth N` (default 8) and `--time-ms N` (default 1000 per engine move). Completed depth, node count, elapsed time, score, and principal variation are printed before the engine move.
 - The game detects the fifty-move condition and threefold repetitions.
+- Each game is checkpointed in `games/GAME_NUMBER-YYYY-MM-DD-game.txt` as PGN with SAN moves, result tags, and the engine's depth/score/principal variation comments. The next game that day uses the next available number.
+- A normal result is recorded for checkmate or draw. On `quit`, end-of-input, or Ctrl+C, the latest accepted moves are saved and the interrupted game is recorded as an engine win (`0-1`). The game file is replaced from a temporary checkpoint after each accepted ply, so an abrupt process termination retains the previous checkpoint. A hard kill during the short checkpoint replacement itself cannot be handled by the program.
+- `games/GAME_NUMBER-YYYY-MM-DD-analysis.csv` stores one row per completed search depth, including engine move number, depth, cumulative nodes, elapsed milliseconds, centipawn score, and principal variation. Graph depth against nodes/time or score for a presentation.
 
 ## Build and run
 
@@ -114,4 +117,4 @@ The board, experiment tooling, and testing positions were adapted from GraphChes
 
 ## Setup files
 
-`.gitignore` excludes common CMake, compiler, IDE, and operating-system artifacts. `.editorconfig` sets shared text-file conventions. `CMakeLists.txt` establishes the C++20 project settings, compiler warnings, executable, and chess library. Rule coverage and search strength will grow in the phases above.
+`.gitignore` excludes common CMake, compiler, IDE, and operating-system artifacts. `.editorconfig` sets shared text-file conventions. `CMakeLists.txt` establishes the C++20 project settings, compiler warnings, executable, and chess library. [strategies.md](strategies.md) explains the implemented methods and their benefits. Search evaluation and playing strength still need tuning against well-chosen positions and games before any example is presented as a verified tactical insight.
